@@ -1,0 +1,348 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// User/Employee Management
+model User {
+  id          String   @id @default(cuid())
+  email       String   @unique
+  name        String
+  role        Role     @default(WORKER)
+  department  String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  productionOrders    ProductionOrder[]
+  salesOrders         SalesOrder[]
+  purchaseOrders      PurchaseOrder[]
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+
+  @@map("users")
+}
+
+enum Role {
+  ADMIN
+  FACTORY_MANAGER
+  WAREHOUSE_MANAGER
+  SALES_MANAGER
+  WORKER
+}
+
+// Inventory Management
+model Material {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  sku         String   @unique
+  category    String
+  unit        String   // kg, pieces, liters, etc.
+  currentStock Float   @default(0)
+  minStock    Float    @default(0)
+  maxStock    Float?
+  unitCost    Float    @default(0)
+  warehouse   String   @default("Main Storage")
+  status      MaterialStatus @default(IN_STOCK)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  productionOrderMaterials ProductionOrderMaterial[]
+  purchaseOrderItems       PurchaseOrderItem[]
+  inventoryHistory         InventoryHistory[]
+  supplierMaterials        SupplierMaterial[]
+
+  @@map("materials")
+}
+
+enum MaterialStatus {
+  IN_STOCK
+  LOW_STOCK
+  OUT_OF_STOCK
+  DISCONTINUED
+}
+
+model InventoryHistory {
+  id          String   @id @default(cuid())
+  materialId  String
+  action      String   // IN, OUT, ADJUSTMENT
+  quantity    Float
+  reason      String?
+  reference   String?  // Production Order ID, Purchase Order ID, etc.
+  performedBy String
+  createdAt   DateTime @default(now())
+
+  // Relations
+  material    Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@map("inventory_history")
+}
+
+// Production Management
+model Product {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  sku         String   @unique
+  category    String
+  unitPrice   Float    @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  productionOrders ProductionOrder[]
+  salesOrderItems  SalesOrderItem[]
+
+  @@map("products")
+}
+
+model ProductionOrder {
+  id          String   @id @default(cuid())
+  productId   String
+  quantity    Int
+  status      ProductionStatus @default(PLANNED)
+  priority    Int      @default(1) // 1=Low, 2=Medium, 3=High
+  startDate   DateTime?
+  deadline    DateTime?
+  completedAt DateTime?
+  notes       String?
+  assignedTo  String?  // User ID
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  product     Product @relation(fields: [productId], references: [id])
+  materials   ProductionOrderMaterial[]
+  user        User?   @relation(fields: [assignedTo], references: [id])
+
+  @@map("production_orders")
+}
+
+enum ProductionStatus {
+  PLANNED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+  DELAYED
+  CANCELLED
+}
+
+model ProductionOrderMaterial {
+  id          String   @id @default(cuid())
+  productionOrderId String
+  materialId  String
+  requiredQty Float
+  usedQty     Float    @default(0)
+
+  // Relations
+  productionOrder ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+  material        Material        @relation(fields: [materialId], references: [id])
+
+  @@unique([productionOrderId, materialId])
+  @@map("production_order_materials")
+}
+
+// Supplier Management
+model Supplier {
+  id          String   @id @default(cuid())
+  name        String
+  email       String?
+  phone       String?
+  address     String?
+  contactPerson String?
+  paymentTerms String? // Net 30, Net 60, etc.
+  rating      Float?   @default(5.0) // 1-5 rating
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  purchaseOrders PurchaseOrder[]
+  materials      SupplierMaterial[]
+
+  @@map("suppliers")
+}
+
+model SupplierMaterial {
+  id         String  @id @default(cuid())
+  supplierId String
+  materialId String
+  leadTime   Int     // days
+  unitPrice  Float
+
+  // Relations
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  material   Material @relation(fields: [materialId], references: [id])
+
+  @@unique([supplierId, materialId])
+  @@map("supplier_materials")
+}
+
+model PurchaseOrder {
+  id          String   @id @default(cuid())
+  supplierId  String
+  status      PurchaseStatus @default(PENDING)
+  orderDate   DateTime @default(now())
+  expectedDate DateTime?
+  totalAmount Float    @default(0)
+  notes       String?
+  createdBy   String
+  approvedBy  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  supplier    Supplier @relation(fields: [supplierId], references: [id])
+  items       PurchaseOrderItem[]
+  user        User     @relation(fields: [createdBy], references: [id])
+
+  @@map("purchase_orders")
+}
+
+enum PurchaseStatus {
+  PENDING
+  APPROVED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+model PurchaseOrderItem {
+  id          String  @id @default(cuid())
+  purchaseOrderId String
+  materialId  String
+  quantity    Float
+  unitPrice   Float
+  receivedQty Float   @default(0)
+
+  // Relations
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  material      Material      @relation(fields: [materialId], references: [id])
+
+  @@map("purchase_order_items")
+}
+
+// Sales Management
+model Customer {
+  id          String   @id @default(cuid())
+  name        String
+  email       String?
+  phone       String?
+  company     String?
+  address     String?
+  creditLimit Float?   @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  salesOrders SalesOrder[]
+
+  @@map("customers")
+}
+
+model SalesOrder {
+  id          String   @id @default(cuid())
+  customerId  String
+  status      SalesStatus @default(PENDING)
+  orderDate   DateTime @default(now())
+  shipDate    DateTime?
+  totalAmount Float    @default(0)
+  notes       String?
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  customer    Customer @relation(fields: [customerId], references: [id])
+  items       SalesOrderItem[]
+  user        User     @relation(fields: [createdBy], references: [id])
+
+  @@map("sales_orders")
+}
+
+enum SalesStatus {
+  PENDING
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+model SalesOrderItem {
+  id          String  @id @default(cuid())
+  salesOrderId String
+  productId   String
+  quantity    Int
+  unitPrice   Float
+  discount    Float   @default(0)
+
+  // Relations
+  salesOrder  SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  product     Product    @relation(fields: [productId], references: [id])
+
+  @@map("sales_order_items")
+}
+
+// Audit & Notifications
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String
+  action      String
+  entityType  String   // User, Material, ProductionOrder, etc.
+  entityId    String
+  oldValues   Json?
+  newValues   Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  // Relations
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
+
+model Notification {
+  id          String   @id @default(cuid())
+  type        NotificationType
+  title       String
+  message     String
+  priority    Priority @default(MEDIUM)
+  isRead      Boolean  @default(false)
+  userId      String?  // null = system-wide notification
+  entityType  String?
+  entityId    String?
+  createdAt   DateTime @default(now())
+
+  // Relations
+  user        User?    @relation(fields: [userId], references: [id])
+
+  @@map("notifications")
+}
+
+enum NotificationType {
+  LOW_STOCK
+  PRODUCTION_DELAY
+  SUPPLIER_DELAY
+  HIGH_ORDER_VOLUME
+  SYSTEM_ALERT
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
